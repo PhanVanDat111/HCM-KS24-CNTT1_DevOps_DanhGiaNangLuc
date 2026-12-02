@@ -2,11 +2,15 @@ name: Release image
 
 on:
   push:
-    branches:
+    tags:
       - 'release-*'
 
+permissions:
+  contents: read
+  packages: write
+
 jobs:
-  image:
+  test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -14,10 +18,32 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '11'
+          java-version: '17'
+
+      - name: Cache Gradle dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('app/**/*.gradle*', 'app/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
 
       - name: Test
-        run: ./gradlew test
+        working-directory: app
+        run: |
+          chmod +x gradlew
+          ./gradlew test --no-daemon
+
+  image:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Lowercase repository owner
+        run: echo "OWNER=$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
 
       - name: Login GHCR
         uses: docker/login-action@v3
@@ -29,6 +55,9 @@ jobs:
       - name: Build and push
         uses: docker/build-push-action@v6
         with:
-          context: .
+          context: ./app
           push: true
-          tags: ghcr.io/${{ github.repository_owner }}/shoplite-km:${{ github.ref_name }}
+          build-args: APP_VERSION=${{ github.ref_name }}
+          tags: |
+            ghcr.io/${{ env.OWNER }}/shoplite-km:${{ github.ref_name }}
+            ghcr.io/${{ env.OWNER }}/shoplite-km:latest
